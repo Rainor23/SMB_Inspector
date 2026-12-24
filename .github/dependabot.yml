@@ -1,0 +1,25 @@
+# This file controls version updates — keeping dependencies current.
+
+version: 2
+
+updates:
+  - package-ecosystem: "pip"        # covers requirements.txt
+    directory: "/"                  # where the file lives
+    schedule:
+      interval: "monthly"           # weekly is noisy for a project this size
+    open-pull-requests-limit: 5
+    cooldown:
+      # Wait before adopting a brand-new release. Compromised packages are
+      # usually spotted and yanked within days, so a delay means you are
+      # rarely the one who finds out the hard way. GitHub applies 3 days by
+      # default; 7 is a reasonable step up for a security tool.
+      default-days: 7
+    commit-message:
+      prefix: "deps"
+
+  # Uncomment if you add GitHub Actions workflows later — a compromised
+  # action is a well-worn attack path, and this keeps them pinned and current.
+  # - package-ecosystem: "github-actions"
+  #   directory: "/"
+  #   schedule:
+  #     interval: "monthly"
