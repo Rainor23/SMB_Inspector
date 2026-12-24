@@ -8,3 +8,8 @@ report.html
 .instance/*
 *.db
 *.pyc
+*.csv
+*.sqlite
+*.sqlite3
+output/
+.env
