@@ -64,7 +64,7 @@ except ImportError:                                         # pragma: no cover
 try:
     from Site import add_share, add_file, add_dangerous
     DB_AVAILABLE = True
-except Exception as exc:                                    # noqa: BLE001
+except Exception as exc:                                    
     print(f"[!] Database disabled ({exc}); results will print only.")
     DB_AVAILABLE = False
 
@@ -74,7 +74,7 @@ except Exception as exc:                                    # noqa: BLE001
 try:
     from Site import add_secret
     SECRETS_DB = DB_AVAILABLE
-except Exception:                                           # noqa: BLE001
+except Exception:                                           
     SECRETS_DB = False
 
 header = r'''
@@ -95,20 +95,6 @@ END = '\033[0m'
 
 # Console colour per severity level.
 SEV_COLOUR = {"CRITICAL": RED, "HIGH": RED, "MEDIUM": YELLOW, "LOW": BLUE}
-
-
-# ==========================================================================
-# FIX 1 — Access masks are decomposed bit by bit.
-#
-# The old permis_dict was keyed by exact hex string, so a real-world ACE like
-# 0x001301BF ("Modify") matched no entry and was silently discarded. Most
-# genuine findings never made it to the report. Windows hands out *combined*
-# masks; matching them whole only ever works by luck.
-#
-# The old table also had two typos: "0020000" (seven hex digits) could never
-# match anything, and "00020019" appeared twice, so "Key Read" was silently
-# overwritten by "Key Execute".
-# ==========================================================================
 
 # (bit, name for a file, name for a directory, is it a write, is it a takeover)
 ACCESS_BITS = [
@@ -220,8 +206,6 @@ SENSITIVE_EXTENSIONS = {
 }
 ALL_EXTENSIONS = DANGEROUS_EXTENSIONS | SENSITIVE_EXTENSIONS
 
-# Extension matching alone can't see these, and they're usually the best find
-# on a share.
 INTERESTING_NAMES = {
     'web.config', 'app.config', 'unattend.xml', 'sysprep.inf', 'id_rsa',
     'id_dsa', 'id_ecdsa', 'id_ed25519', '.npmrc', '.git-credentials',
@@ -232,33 +216,10 @@ NAME_HINTS = ('passw', 'credential', 'secret', 'apikey', 'api_key', 'token')
 SKIP_SHARES = ('ADMIN$', 'C$', 'IPC$', 'PRINT$', 'FAX$')
 MAX_DEPTH = 12          # STEP1: also stops junction loops; a guess — tune later.
 
-# STEP1 — directory names we never descend into.
-#
-# These are dependency and build trees: thousands of files, never the
-# interesting find, and a big part of why a scan never finishes. Matched
-# case-insensitively on the directory's own name, anywhere in the tree. This
-# list is destined for the TOML config in step 2, so it can be edited mid-
-# engagement without touching the code. STEP3 reuses it: nothing under an
-# excluded directory is content-scanned either, because the walk never
-# descends into it.
 EXCLUDED_DIRS = frozenset({
     'node_modules', 'vendor', 'packages', 'obj', 'bin', '.git', 'winsxs',
 })
 
-# ==========================================================================
-# STEP3 — content scanning gate.
-#
-# Content scanning must NOT reuse is_interesting(): that list is a human review
-# queue and deliberately includes .bak, .sql, .vmdk and the like — files that
-# are routinely multiple gigabytes. Opening those over SMB is exactly what we
-# must not do. Instead we open only small, text-like files, decided entirely
-# from metadata listPath already returned (entry.file_size), so the gate costs
-# no extra round trips.
-# ==========================================================================
-
-# Text config, scripts and source — files whose *content* can hold a secret and
-# that are cheap to read. Not .bak/.sql/.vmdk/.db (review-queue, often huge) and
-# not binary key stores (.pfx/.p12). A guess at a useful set — tune per job.
 READABLE_EXTS = frozenset({
     # config / text
     '.config', '.xml', '.ini', '.conf', '.cnf', '.toml', '.yml', '.yaml',
@@ -276,11 +237,6 @@ OVERLAP = 1 << 10        # 1 KB of the previous chunk carried forward so a match
                          # straddling a chunk boundary isn't split in two.
 MAX_READ_BYTES = 2 << 20  # 2 MB default size cap — a guess, tune later.
 
-# Credential patterns. Each entry is:
-#   (name, compiled byte-regex, capture group with the value (0 = whole match),
-#    label_only)
-# label_only=True marks a match that is itself a non-sensitive indicator (the
-# PEM header line); it is stored verbatim and no secret value is ever captured.
 SECRET_RULES = [
     ("GPP cpassword",
      re.compile(rb'cpassword\s*=\s*"([^"]+)"', re.I), 1, False),
@@ -308,18 +264,6 @@ SECRET_RULES = [
      re.compile(rb'''_password\s*=\s*([^\s"']+)''', re.I), 1, False),
 ]
 
-# Generic credential-keyword grep — opt-in via --grep-keywords, off by default.
-#
-# Much noisier than the targeted rules above: it matches a credential-ish word
-# followed by an assignment and a value, so it also trips on ordinary config
-# keys and variable names ("key: name", "login = true"). The project's aim is
-# low false-positive noise, so this stays off unless you ask for it — when you
-# would rather over-report than miss something.
-#
-# Guards that keep it from being pure noise: the keyword must not be preceded by
-# a letter (so "compass", "monkey", "passage" don't match, but "db_password" and
-# "admin_pw" still do), a required assignment ([:=]) with a value of at least
-# 4 chars, and a skip-list for obvious non-secrets.
 KEYWORD_RULES = [
     ("credential keyword",
      re.compile(
@@ -344,15 +288,6 @@ def read_target(path):
                 hosts.append(line)
     return hosts
 
-
-# ==========================================================================
-# FIX 2 — Extensions are read from the file name, not the whole path.
-#
-# The old code did:  extension = '.' + file.split('.')[-1].lower()
-# For "README" that produced ".readme". For "v1.2/data/archive" it produced
-# ".2/data/archive". os.path.splitext on the base name does this properly.
-# ==========================================================================
-
 DEFAULT_RULES_FILE = "rules.toml"
 
 
@@ -361,12 +296,6 @@ def _lower_set(values):
 
 
 def _compile_rules(entries, where):
-    """
-    Build the scanner's (name, regex, group, indicator) tuples from TOML.
-
-    A rule that won't compile is reported and skipped rather than fatal: adding
-    a client-specific pattern mid-engagement must never be able to kill a scan.
-    """
     out = []
     for i, entry in enumerate(entries):
         name = str(entry.get("name", f"{where} rule {i + 1}"))
@@ -386,13 +315,6 @@ def _compile_rules(entries, where):
 
 
 def load_rules(path):
-    """
-    STEP2 — override the built-in rule sets from a TOML file.
-
-    Anything the file doesn't mention keeps its built-in value, so a partial
-    config degrades to the defaults rather than to a scan that quietly finds
-    nothing. Returns True if the file was read.
-    """
     global DANGEROUS_EXTENSIONS, SENSITIVE_EXTENSIONS, ALL_EXTENSIONS
     global INTERESTING_NAMES, NAME_HINTS
     global READABLE_EXTS, READABLE_NAMES, MAX_READ_BYTES
@@ -409,7 +331,7 @@ def load_rules(path):
     try:
         with open(path, "rb") as handle:      # tomllib requires binary mode
             cfg = tomllib.load(handle)
-    except Exception as exc:                                # noqa: BLE001
+    except Exception as exc:                                
         print(f"{YELLOW}[!] {path}: {exc} — using built-in rules.{END}")
         return False
 
@@ -475,12 +397,6 @@ def sid_name(sid):
 
 @dataclass
 class ScanOptions:
-    """
-    STEP1/STEP3 — runtime scan toggles, carried down into the walk.
-
-    Later steps add their fields here rather than growing the argument list of
-    every function the walk passes through.
-    """
     check_all_files: bool = False
     content_scan: bool = False
     capture_secrets: bool = False
@@ -533,17 +449,11 @@ def _record_secret(state, opts, share, rule, label, offset, secret_bytes, label_
     if SECRETS_DB:
         try:
             add_secret(label, rule, offset, preview, share)
-        except Exception as exc:                            # noqa: BLE001
+        except Exception as exc:                            
             print(f"  [!] DB write failed: {exc}")
 
 
 def scan_file_content(connection, share, rel_path, size, label, opts, state):
-    """
-    Stream a file in ~1 MB chunks against a byte budget and regex each window
-    for credential patterns. ~1 KB of the previous chunk is prepended to each
-    new one so a match that straddles a boundary is still seen. Small and large
-    files share this one path; the size cap is applied before we get here.
-    """
     path = "/" + rel_path
     offset = 0
     carry = b""
@@ -558,7 +468,7 @@ def scan_file_content(connection, share, rel_path, size, label, opts, state):
         buf = io.BytesIO()
         try:
             connection.retrieveFileFromOffset(share, path, buf, offset, want)
-        except Exception:                                   # noqa: BLE001
+        except Exception:                                   
             return                                          # unreadable file is normal
         chunk = buf.getvalue()
         if not chunk:
@@ -584,18 +494,6 @@ def scan_file_content(connection, share, rel_path, size, label, opts, state):
 
 
 class ScanState:
-    """
-    FIX 3 — Per-host state.
-
-    The old share_info class kept its instances in a class-level list
-    (_share_classes) that was appended to but never cleared. After scanning
-    host A, the loop over _share_classes on host B iterated A's shares *and*
-    B's, and walked A's share names against B's connection. Every host after
-    the first produced contaminated results.
-
-    One ScanState per host means that can't happen.
-    """
-
     def __init__(self, host, opts):
         self.host = host
         self.opts = opts
@@ -606,30 +504,13 @@ class ScanState:
 
 
 def check_permissions(connection, share, rel_path, is_dir, state, label, interesting):
-    """
-    FIX 4 — Only *allow* ACEs are reported.
-
-    The old loop walked file.dacl.aces without checking ace.type, so an
-    explicit DENY for Everyone was reported as though Everyone had been
-    granted those rights — a false positive on exactly the configuration
-    that's correct. ACE_TYPE_ACCESS_ALLOWED was already imported at the top
-    of the original file; it was just never used.
-
-    Inherit-only ACEs are skipped too: they're templates for child objects
-    and don't govern the object they're attached to.
-    """
     try:
         info = connection.getSecurity(share, rel_path or "/")
-    except Exception:                                       # noqa: BLE001
+    except Exception:                                       
         return                                              # unreadable ACL is normal
 
     if not info or not info.dacl:
         return
-
-    # A Windows DACL routinely holds several ACEs for the same trustee that
-    # differ only in their inheritance flags (object-inherit, container-
-    # inherit, inherited). describe_mask() collapses them all to the same
-    # wording, so without this they land in the report as identical rows.
     seen = set()
 
     for ace in info.dacl.aces:
@@ -660,34 +541,11 @@ def check_permissions(connection, share, rel_path, is_dir, state, label, interes
         if DB_AVAILABLE:
             try:
                 add_dangerous(label, f"{rights} ({who})", share)
-            except Exception as exc:                        # noqa: BLE001
+            except Exception as exc:                        
                 print(f"  [!] DB write failed: {exc}")
 
 
 def walk_share(connection, share, state):
-    """
-    FIX 5 — The walk now reaches the whole share.
-
-    In the old list_files, `sub_dir = []` was declared *inside* the
-    `for p in class_instance.dirs` loop, but the `for sub in sub_dir:`
-    that recursed into them sat *outside* that loop. So sub_dir only ever
-    held the last top-level directory's children, and everything below every
-    other top-level directory went unvisited. On a share with ten folders,
-    nine were silently skipped below the first level.
-
-    This is now an iterative breadth-first walk, with a depth limit and a
-    record of where it's been so a junction pointing at a parent can't loop
-    forever.
-
-    STEP1 — two performance changes live in the loop below:
-      * Excluded directories (EXCLUDED_DIRS) are not descended into at all.
-      * The ACL read (getSecurity, ~3 SMB round trips) is only done for
-        directories and name-matched files. --check-all-files turns it back
-        on for every file, which is the old behaviour and is slow.
-
-    STEP3 — content scanning (opt-in) happens here too, gated on file size and
-    a readable-extension set so it never opens the big review-queue files.
-    """
     opts = state.opts
     queue = [("", 0)]
     visited = {""}
@@ -700,7 +558,7 @@ def walk_share(connection, share, state):
 
         try:
             entries = connection.listPath(share, rel_dir or "/")
-        except Exception as exc:                            # noqa: BLE001
+        except Exception as exc:                            
             # An unreadable subdirectory is normal — often it's the very
             # thing being audited. Carry on rather than abandoning the share.
             print(f"  {RED}cannot list {display}: {exc}{END}")
@@ -713,7 +571,6 @@ def walk_share(connection, share, state):
             rel_path = f"{rel_dir}/{entry.filename}" if rel_dir else entry.filename
             label = f"\\\\{state.host}\\{share}\\{rel_path}"
 
-            # STEP1: skip whole dependency/build subtrees. Nothing below an
             # excluded directory is listed, ACL-checked, scanned or recursed.
             if entry.isDirectory and entry.filename.lower() in EXCLUDED_DIRS:
                 print(f"  {'DIR '} {rel_path}  (skipped — excluded directory)")
@@ -726,21 +583,14 @@ def walk_share(connection, share, state):
                 if DB_AVAILABLE:
                     try:
                         add_file(label, share)
-                    except Exception as exc:                # noqa: BLE001
+                    except Exception as exc:                
                         print(f"  [!] DB write failed: {exc}")
             else:
                 print(f"  {'DIR ' if entry.isDirectory else 'FILE'} {rel_path}")
 
-            # STEP1: read the ACL only where it earns its three round trips —
-            # every directory, every name-matched file, and (opt-in) every
-            # file. The old code read it for every single entry, which is what
-            # made a 100k-file share unscannable.
             if entry.isDirectory or interesting or opts.check_all_files:
                 check_permissions(connection, share, rel_path, entry.isDirectory, state, label, interesting)
 
-            # STEP3: content-scan small, text-like files when enabled. The gate
-            # is decided from metadata (entry.file_size), so a file too big or
-            # of the wrong type costs us nothing — we never open it.
             if opts.content_scan and not entry.isDirectory:
                 size = getattr(entry, "file_size", 0) or 0
                 if 0 < size <= opts.max_read_bytes and is_readable(entry.filename):
@@ -757,7 +607,7 @@ def list_shares(connection, state):
     """Return the names of the shares worth walking."""
     try:
         shares = connection.listShares()
-    except Exception as exc:                                # noqa: BLE001
+    except Exception as exc:                                
         print(f"{RED}Failed to list shares: {exc}{END}")
         return []
 
@@ -772,7 +622,7 @@ def list_shares(connection, state):
         if DB_AVAILABLE:
             try:
                 add_share(share.name)
-            except Exception as exc:                        # noqa: BLE001
+            except Exception as exc:                        
                 print(f"  [!] DB write failed: {exc}")
     return state.shares
 
@@ -807,7 +657,7 @@ def scan_host(host, username, password, opts, only_share=None):
     try:
         connection = SMBConnection(username, password, 'Client', host, is_direct_tcp=True)
         connection.connect(host, 445)
-    except Exception as exc:                                # noqa: BLE001
+    except Exception as exc:                                
         print(f"{RED}Failed to connect to {host}: {exc}{END}")
         return state
 
@@ -815,7 +665,7 @@ def scan_host(host, username, password, opts, only_share=None):
         name = NetBIOS().queryIPForName(host, timeout=1)
         if name:
             print(f"Connected to - {YELLOW}{name[0] if isinstance(name, list) else name}{END}")
-    except Exception:                                       # noqa: BLE001
+    except Exception:                                       
         pass
 
     try:
@@ -825,27 +675,18 @@ def scan_host(host, username, password, opts, only_share=None):
         for share in shares:
             walk_share(connection, share, state)
         summarise(state)
-    except Exception as exc:                                # noqa: BLE001
-        # The error is printed. The original caught it, bound it to `e`, and
-        # then commented out the only line that used `e`.
+    except Exception as exc:                                
         print(f"{RED}Error scanning {host}: {exc}{END}")
     finally:
         try:
             connection.close()
-        except Exception:                                   # noqa: BLE001
+        except Exception:                                   
             pass
 
     return state
 
 
 def smb_is_open(ip, timeout=1):
-    """
-    FIX 6 — One socket per port.
-
-    The old sweep called connect_ex twice on the *same* socket. A socket
-    can't be reused after a connection attempt, so the port-139 result was
-    meaningless.
-    """
     for port in (445, 139):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(timeout)
@@ -858,12 +699,48 @@ def smb_is_open(ip, timeout=1):
 
 
 def _is_ip(text):
-    """STEP1: replaces netaddr.valid_ipv4 / valid_ipv6."""
     try:
         ipaddress.ip_address(text)
         return True
     except ValueError:
         return False
+
+
+def serve_dashboard(host, port):
+    """
+    Start the results dashboard after a scan, when --serve is given.
+
+    Scanning and viewing stay separate processes by default: a scan may run
+    unattended or on a schedule, and a dashboard that serves discovered
+    credentials should not start as a side effect of one. This is the opt-in
+    convenience path for the common case of scanning and then looking.
+
+    Starting goes through Site.run.apprun() so there is one place that knows
+    how to start the server, whichever way you reach it.
+    """
+    if not DB_AVAILABLE:
+        print(f"{YELLOW}[!] --serve needs the database, which is disabled. "
+              f"Nothing to show.{END}")
+        return
+
+    try:
+        from Site.run import apprun
+    except Exception as exc:                               
+        print(f"{RED}[!] Could not start the dashboard: {exc}{END}")
+        return
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"{RED}[!] Serving on {host} exposes the dashboard beyond this "
+              f"machine. It renders discovered credentials and has no "
+              f"authentication.{END}")
+
+    print(f"\n{GREEN}Dashboard on http://{host}:{port}{END}  (Ctrl-C to stop)")
+    try:
+        apprun(host=host, port=port)
+    except KeyboardInterrupt:
+        print(f"\n{BLUE}Dashboard stopped.{END}")
+    except Exception as exc:                                
+        print(f"{RED}[!] Dashboard failed: {exc}{END}")
 
 
 def main():
@@ -880,20 +757,28 @@ def main():
     parser.add_argument('-v', '--verbose', dest='verbose', default=False,
                         action=argparse.BooleanOptionalAction, help='More verbose output.')
     parser.add_argument('-s', '--share', dest='share', default=None, help='Scan only this share.')
-    # STEP2: detection rules live in a TOML file so they can be tuned between
-    # engagements without editing code.
+    # binds a port can't be run unattended, and the dashboard shows secrets.
+    parser.add_argument('--serve', dest='serve', default=False,
+                        action=argparse.BooleanOptionalAction,
+                        help='Start the dashboard when the scan finishes. '
+                             'Off by default; the dashboard can also be run on '
+                             'its own with "python3 -m Site.run".')
+    parser.add_argument('--serve-host', dest='serve_host', default='127.0.0.1',
+                        help='Address for --serve to bind (default 127.0.0.1). '
+                             'Anything else exposes discovered credentials to '
+                             'the network, since the dashboard has no auth.')
+    parser.add_argument('--serve-port', dest='serve_port', type=int, default=5000,
+                        help='Port for --serve (default 5000).')
     parser.add_argument('--rules', dest='rules', default=None,
                         help=f'TOML rules file to load (default: {DEFAULT_RULES_FILE} '
                              f'beside this script, if present). Values in the file '
                              f'override the built-in rules; command-line flags '
                              f'override the file.')
-    # STEP1: opt-in to the slow, thorough behaviour — read the ACL of every
     # file, not just directories and name-matched files.
     parser.add_argument('-A', '--check-all-files', dest='check_all_files', default=False,
                         action=argparse.BooleanOptionalAction,
                         help='Read the ACL of every file, not just directories and '
                              'name-matched files. Thorough, but slow on large shares.')
-    # STEP3: content scanning for credentials.
     parser.add_argument('--content-scan', dest='content_scan', default=False,
                         action=argparse.BooleanOptionalAction,
                         help='Open small text-like files and scan their content for '
@@ -911,18 +796,12 @@ def main():
                              'key, token, secret, login, creds...) assigned to a value. '
                              'Noisy — trips on config keys and variable names. Needs '
                              '--content-scan.')
-    # Default is None, not MAX_READ_BYTES: argparse builds its defaults before
-    # the rules file is read, so capturing the constant here would let the
-    # built-in value silently win over readable.max_bytes in the TOML.
     parser.add_argument('--max-read-size', dest='max_read_size', type=int, default=None,
                         help='Largest file to content-scan, in bytes. Overrides '
                              'readable.max_bytes in the rules file; both default '
                              'to 2 MB.')
     args = parser.parse_args()
 
-    # STEP2 — precedence is: command-line flag > rules file > built-in default.
-    # An explicit --rules that can't be read is fatal; a missing default
-    # rules.toml just means the built-in rules are used.
     rules_path = args.rules or os.path.join(
         os.path.dirname(os.path.abspath(__file__)), DEFAULT_RULES_FILE)
     loaded = load_rules(rules_path)
@@ -969,9 +848,6 @@ def main():
         targets = [h for h in read_target(args.target) if _is_ip(h)]
     elif args.range:
         print("Sweeping for SMB...")
-        # STEP1: stdlib ipaddress in place of netaddr. strict=False tolerates a
-        # range written with host bits set (e.g. 10.0.0.5/24); .hosts() yields
-        # the usable addresses, already excluding network and broadcast.
         try:
             network = ipaddress.ip_network(args.range, strict=False)
         except ValueError as exc:
@@ -995,6 +871,8 @@ def main():
     if len(targets) > 1:
         print(f"\n{BLUE}All done. {len(targets)} host(s), {total_findings} finding(s).{END}")
 
+    if args.serve:
+        serve_dashboard(args.serve_host, args.serve_port)
 
 if __name__ == "__main__":
     main()
