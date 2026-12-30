@@ -1,237 +1,219 @@
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SMB Inspector Dashboard</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" rel="stylesheet">
-    <link href="../static/styles.css" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{#- Rank a permission string by what the granted rights actually allow. The
+    column is free text, so anything unrecognised falls to 'low' rather than
+    being dropped. -#}
+{%- macro rank_of(perm) -%}
+{%- set p = perm|lower -%}
+{%- if 'full control' in p or 'write dac' in p or 'write owner' in p or 'generic all' in p -%}crit
+{%- elif 'write' in p or 'modify' in p or 'delete' in p or 'append' in p -%}warn
+{%- else -%}low
+{%- endif -%}
+{%- endmacro -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SMB Inspector — {{ title }}</title>
+<link href="{{ url_for('static', filename='styles.css') }}" rel="stylesheet">
+</head>
+<body>
 
-    </head>
-    <nav class="navbar shadow navbar-expand-sm bg-dark navbar-dark">
-    <div class="container-fluid">
-    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#collapsibleNavbar">
-    <span class="navbar-toggler-icon"></span>
-    </button>
-    <div class="collapse navbar-collapse" id="collapsibleNavbar">
-    <ul class="navbar-nav">
-    <li class="nav-item">
-    <a class="nav-link">Dashboard</a>
-    </li>
-    </li>    
-    </ul>
-    </div>
-    </div>
-    </nav>
-    <body class="background">
-    <div class="container-fluid">
-    <div class="row">
-    <!-- Sidebar -->
-    <div class="p-3 bordered-col shadow sidebar-bg text-center" id="sidebar-wrapper">
-    <a class="text-center" href="#">
-    <img src="https://github.com/Rainor23/smb_inspector/assets/45594693/76ca4544-6037-4bba-870d-30862ad8ec03" weidht="80" height="80" class="rounded-circle text-center" alt="">
-    </a>
-    <h4 class="">SMB Inspector Dashboard</h4>
-    <hr>
-    <ul class="nav nav-pills flex-column" id="hostList">
-    <li class="nav-link"><i class='fas fa-eye Icon-colour m-2'></i><a href="#Overview">Overview</a></li>
-    <li class="nav-link"><i class='fas fa-exclamation Icon-colour m-2'></i><a href="#dangerous">Dangerous</a></li>
-    <li class="nav-link"><i class='fas fa-fingerprint Icon-colour m-2'></i><a href="#interesting">Interesting</a></li>
-    </ul>
-    </div>
-    <!-- Main content -->
-    <div class="col content-main">
-    <div class="row">
-    <div class="col p-2">
-    <h1 class="display-4"></h1>
-    <hr>
-    </div>
-    </div>
-    <div class="row">
-    <h2 class="fw-bold" id="Overview">Host Overview</h2>
-    </div>
-    <div class="row">
-    <div class="col-12 col-sm-6 col-md-3">
-    <div class="p-3 bordered-col bg-white shadow rounded hosts-bg">
-    <div class="row">
-    <div class="col ">
-    <span class="summary-box">
-        <i class='fas fas fa-user-secret icon m-2' style="font-size:36px;"></i>
-    </span>
-    </div>
-    <div class="col fw-bold">
-        Interesting files         
-    </div>
-    </div>
-    <div class="row">
-    <div class="text-center info-pad">
-    {{ interesting_count }}
-    </div>
-    </div>
-    </div>
-    </div>
-    <div class="col-12 col-sm-6 col-md-3">
-    <div class="p-3 bordered-col bg-white shadow rounded hosts-bg">
-    <div class="row">
-    <div class="col ">
-    <span class="summary-box">
-    <i class='fas fa-exclamation-triangle icon m-2' style="font-size:36px;"></i>
-    </span>
-    </div>
-    <div class="col fw-bold">
-    Dangerous files         
-    </div>
-    </div>
-    <div class="row">
-    <div class="text-center info-pad">{{ dangerous_count }}</div>
-    </div>
-    </div>
-    </div>
-    <div class="col-12 col-sm-6 col-md-3">
-    <div class="p-3 bordered-col bg-white shadow rounded hosts-bg">
-    <div class="row">
-    <div class="col ">
-    <span class="summary-box">
-    <i class='fas fa-file-alt icon m-2' style="font-size:36px;"></i>
-    </span>
-    </div>
-    <div class="col fw-bold">
-    Total files         
-    </div>
-    </div>
-    <div class="row">
-    <div class="text-center info-pad">
-    tba
-    </div>
-    </div>
-    </div>
-    </div>
-    <div class="col-12 col-sm-6 col-md-3">
-    <div class="p-3 bordered-col bg-white shadow rounded hosts-bg">
-    <div class="row">
-    <div class="col ">
-    <span class="summary-box">
-    <i class='fas fa-laptop-house icon m-2' style="font-size:36px;"></i>
-    </span>
-    </div>
-    <div class="col fw-bold">
-    Shares scanned         
-    </div>
-    </div>
-    <div class="row">
-    <div class="text-center info-pad">{{share_scan_count}}</div>
-    </div>
-    </div>
-    </div>
-    </div>
-    <div class="row">
-    <div class="col p-3 bordered-col bg-white shadow rounded files-bg m-2">
-    <div class="card">
-    <div class="card-header">
-    <h5 class="card-title">Dangerous Files</h5>
-    </div>
-    <div class="card-body">
-    <div class="row">
-    <div class="col-md-8 results-bg">
-    <p class="text-center">
-    <strong>Found Dangerous Files</strong>
-    </p>
-    <table class="table table-striped" id="dangerous-files-table">
-    <thead>
-    <tr>
-    <th scope="col">Host</th>
-    <th scope="col">File</th>
-    <th scope="col">Permission</th>
-    </tr>
-    </thead>
-    <pre>
-    <tr> {% for file in list_dangerous %}
-    <td> {{ file.smb_share_name}} </td>
-    <td> {{ file.path }} </td>
-    <td> {{ file.dangerous_permission }} </td>
-    </tr> {% endfor %}
-    </pre>
-    </table>
-    </div>
-    <div class="col-md-4">
-        <p class="text-center">
-            <strong>Found File Extensions</strong>
-        </p>
-        <canvas id="dangerousChart"></canvas>
-    </div>
-    </div>
-    </div>
-    </div>
-    </div>
-    <div class="row">
-    <div class="col p-3 bordered-col bg-white shadow rounded files-bg m-2">
-    <div class="card">
-    <div class="card-header">
-    <h5 class="card-title">Interesting Files</h5>
-    </div>
-    <div class="card-body">
-    <div class="row">
-    <div class="col-md-8 results-bg">
-    <p class="text-center">
-    <strong>Found Interesting Files</strong>
-    </p>
-    <table class="table table-striped" id="interesting-files-table">
-    <thead>
-    <tr>
-    <th scope="col">Host</th>
-    <th scope="col">File</th>
-    </tr>
-    </thead>
-    <pre>
-    <tr> {% for file in list_interesting %}
-    <td> {{ file.smb_share_name}} </td>
-    <td> {{ file.path }} </td>
-    </tr> {% endfor %}
-    </pre>
-    </table>
-    </div>
-    <div class="col-md-4">
-        <p class="text-center">
-            <strong>Found File Extensions</strong>
-        </p>
-        <canvas id="interestingChart"></canvas>
-    </div>
-    <!-- <script src="chart-data.js"></script> -->
-    </div>
-    </div>
-    </div>
-    </div>
-    </div>
-    </div>
-    </div>
-    </div>
-    </div>
-    <script>
-    function selectHost(element) {
-    // Remove 'active' class from all links
-    document.querySelectorAll('.nav-link').forEach(link => {
-    link.classList.remove('active');
-    });
+{#- Group both result lists by share name in one pass each, then take the
+    union of the keys so a share appears even if it only has one kind of
+    result. Done here rather than in Python so the Flask route is unchanged. -#}
+{#- list_secrets is defaulted so the page still renders against an older
+    Site/__init__.py that has no secrets table. -#}
+{%- set secrets = list_secrets|default([], true) -%}
+{%- set ns = namespace(d={}, i={}, s={}) -%}
+{%- for key, items in list_dangerous|groupby('smb_share_name') -%}
+  {%- if ns.d.update({key: items}) -%}{%- endif -%}
+{%- endfor -%}
+{%- for key, items in list_interesting|groupby('smb_share_name') -%}
+  {%- if ns.i.update({key: items}) -%}{%- endif -%}
+{%- endfor -%}
+{%- for key, items in secrets|groupby('smb_share_name') -%}
+  {%- if ns.s.update({key: items}) -%}{%- endif -%}
+{%- endfor -%}
+{%- set shares = (ns.d.keys()|list + ns.i.keys()|list + ns.s.keys()|list)|unique|sort -%}
 
-    // Add 'active' class to the clicked link
-    element.classList.add('active');
-    }
-    </script>
-    <script>
-    $(document).ready(function() {
-    $("#menu-toggle").click(function(e) {
-    e.preventDefault();
-    $("#sidebar-wrapper").toggleClass("toggled");
-    });
-    });
-    </script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="../static/interesting-chart-data.js"></script>
-    <script src="../static/dangerous-chart-data.js"></script>
-    </body>
-    </html>
-    
+{#- Extension counts across every flagged file, for the overview bars. -#}
+{%- set ex = namespace(c={}) -%}
+{%- for f in list_interesting -%}
+  {%- set base = f.path.replace('\\','/').split('/')[-1]|lower -%}
+  {%- set e = ('.' + base.split('.')[-1]) if '.' in base else '(none)' -%}
+  {%- if ex.c.update({e: ex.c.get(e, 0) + 1}) -%}{%- endif -%}
+{%- endfor -%}
+
+<header>
+  <img class="logo"
+       src="https://github.com/Rainor23/smb_inspector/assets/45594693/76ca4544-6037-4bba-870d-30862ad8ec03"
+       alt="">
+  <h1>SMB Inspector</h1>
+  <nav>
+    <a href="#overview">Overview</a>
+    <a href="#results">Results</a>
+  </nav>
+</header>
+
+<main>
+
+  <div class="strip" id="overview">
+    {% if secrets %}
+    <div class="tile secret">
+      <div class="n">{{ secret_count|default(secrets|length, true) }}</div>
+      <div class="k">Secrets found</div>
+    </div>
+    {% endif %}
+    <div class="tile danger">
+      <div class="n">{{ dangerous_count }}</div>
+      <div class="k">Weak permissions</div>
+    </div>
+    <div class="tile">
+      <div class="n">{{ interesting_count }}</div>
+      <div class="k">Interesting files</div>
+    </div>
+    <div class="tile">
+      <div class="n">{{ share_scan_count }}</div>
+      <div class="k">Shares scanned</div>
+    </div>
+  </div>
+
+  {% if ex.c %}
+  <h2>Flagged files by extension</h2>
+  <div class="bars">
+    {% set emax = ex.c.values()|list|max %}
+    {% for ext, n in ex.c|dictsort(by='value', reverse=true) %}
+      {% if loop.index <= 15 %}
+      <div class="bar">
+        <span class="label">{{ ext }}</span>
+        <span class="track"><span class="fill" style="width: {{ (n / emax * 100)|round(1) }}%"></span></span>
+        <span class="count">{{ n }}</span>
+      </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <h2 id="results">Results</h2>
+
+  {% if not shares %}
+  <p class="empty">Nothing recorded yet. Run a scan against this database, then reload.</p>
+  {% endif %}
+
+  {% for share in shares %}
+  {% set dang = ns.d.get(share, []) %}
+  {% set intr = ns.i.get(share, []) %}
+  {% set secs = ns.s.get(share, []) %}
+  <section class="share">
+    <div class="hdr">
+      <span class="nm">{{ share }}</span>
+      {% if secs %}<span class="badge secret">{{ secs|length }} secrets</span>{% endif %}
+      {% if dang %}<span class="badge crit">{{ dang|length }} weak</span>{% endif %}
+      {% if intr %}<span class="badge">{{ intr|length }} flagged</span>{% endif %}
+    </div>
+
+    {#- Secrets first: a credential in a file beats any permission finding. One
+        row per path with every rule that matched inside it stacked in the
+        cell, the same shape as the permissions table below. -#}
+    {% if secs %}
+    <div class="sub">Secrets found in file contents</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Path</th>
+          <th class="col-perm">Matched</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for path, hits in secs|groupby('path') %}
+        <tr class="sec">
+          <td class="path">{{ path }}</td>
+          <td class="perm">
+            {#- Same collapse for secrets: one entry per rule and offset, so a
+                file scanned twice doesn't list every hit twice. -#}
+            {% for rule, rhits in hits|groupby('rule') %}
+              {% for h in rhits|unique(attribute='offset')|sort(attribute='offset') %}
+              <span class="grant secret">
+                <span class="rule">{{ rule }}</span>
+                <span class="at">@{{ h.offset }}</span>
+                <span class="prev">{{ h.preview }}</span>
+              </span>
+              {% endfor %}
+            {% endfor %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% if dang %}
+    <div class="sub">Weak permissions</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Path</th>
+          <th class="col-perm">Granted</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#- One row per path, with every finding for that path stacked in the
+            cell. A file that grants Read to one principal and Write to another
+            was previously two rows that had to be mentally rejoined. -#}
+        {% for path, finds in dang|groupby('path') %}
+        {#- The row takes the worst severity among its findings, while each
+            line keeps its own, so a Full Control buried under two Reads still
+            colours the row. -#}
+        {% set w = namespace(rank='low') %}
+        {% for f in finds %}
+          {% set r = rank_of(f.dangerous_permission)|trim %}
+          {% if r == 'crit' %}{% set w.rank = 'crit' %}
+          {% elif r == 'warn' and w.rank != 'crit' %}{% set w.rank = 'warn' %}
+          {% endif %}
+        {% endfor %}
+        <tr class="{{ w.rank }}">
+          <td class="path">{{ path }}</td>
+          <td class="perm">
+            {#- Collapse identical grants. A DACL can hold several ACEs for one
+                trustee that differ only in inheritance flags, and re-scanning
+                into the same database repeats every row — both show up here as
+                the same wording. The xN makes the repetition visible instead
+                of printing the same line over and over. -#}
+            {% for perm, same in finds|groupby('dangerous_permission') %}
+            <span class="grant {{ rank_of(perm)|trim }}">{{ perm }}{% if same|length > 1 %}<span class="dup">&times;{{ same|length }}</span>{% endif %}</span>
+            {% endfor %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="none">No weak permissions found on this share.</p>
+    {% endif %}
+
+    {% if intr %}
+    <div class="sub">Interesting files</div>
+    <table>
+      <thead>
+        <tr><th>Path</th></tr>
+      </thead>
+      <tbody>
+        {#- Deduped too: re-scanning into the same database would otherwise
+            list a path once per scan. -#}
+        {% for path in intr|map(attribute='path')|unique|sort %}
+        <tr><td class="path">{{ path }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+  {% endfor %}
+
+</main>
+
+<footer>
+  SMB Inspector &middot; results are sensitive — don't commit this database to a public repository
+</footer>
+
+</body>
+</html>

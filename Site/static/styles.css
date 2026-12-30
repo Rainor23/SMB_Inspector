@@ -1,111 +1,295 @@
+/* SMB Inspector dashboard.
+   No Bootstrap, jQuery, Chart.js or web fonts — everything is local, so the
+   dashboard works on a segmented or air-gapped network. No JavaScript. */
 
-    :root {
-        --font-family-sans-serif: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-    }
+:root {
+  --bg:        #ffffff;
+  --panel:     #ffffff;
+  --panel-2:   #f8fafc;
+  --line:      #e2e8f0;
+  --line-soft: #eef2f6;
+  --text:      #1e293b;
+  --muted:     #64748b;
+  --accent:    #0f766e;
 
-    body {
-        overflow-x: hidden;
-        overflow-y: scroll;
-        font-family: var(--font-family-sans-serif);
-    }
+  --crit:      #b91c1c;
+  --crit-bg:   #fef2f2;
+  --warn:      #c2410c;
+  --warn-bg:   #fff7ed;
+  --low:       #0369a1;
+  --low-bg:    #f0f9ff;
+  /* Secrets get a hue of their own: a credential in a file is a different
+     kind of finding from a permission, not a more severe one. */
+  --secret:    #6d28d9;
+  --secret-bg: #f5f3ff;
 
-    /* Custom styles */
-    .background {
-        background-color: #e6e6e6;
-    }
-    .nav-colour {
-        background-color: #6F7871;
-    }
-    .Icon-colour {
-        color: #F0F1EE;
-    }
-    .nav-pills {
-        color: #F0F1EE;
-    }
+  --mono: "IBM Plex Mono", "JetBrains Mono", "SF Mono", ui-monospace,
+          Menlo, Consolas, monospace;
+}
 
-    #hostList a {
-        cursor: pointer;
-    }
-    .pre {
-        position: relative; /* Ensures the <pre> tag is positioned relative to .scrollable-pre */
-        overflow-y: auto;   /* Enable scrolling within the <pre> itself */
-    }
-    .bordered-col {
-        padding: 10px;
-        margin-bottom: 20px; /* Space between sections */
-    }
-    .boarder {
-        border: 2px solid #1d3557; /* Bootstrap's border color for consistency */
-    }
-    .hosts-bg, .results-bg {
-        max-height: 600px; /* Maximum height before scrolling */
-        overflow-y: auto; /* Allows scrolling within the sidebar if content is too long */
-    }
-    .files-bg{
-        max-height: 650px; /* Maximum height before scrolling */
-        overflow-y: hidden;
-    }
-    .prescroll {
-        overflow-y: auto;   /* Enables vertical scrolling within the <pre> */
-        position: relative; /* Ensures positioning is relative to the .hosts-bg container */
-    }
-    .sidebar-bg a {
-        color: #F0F1EE !important; /* Ensures all links are white */
-        text-decoration: none !important; /* Removes underline from links */
-    }
-    .sidebar-bg a:hover {
-        padding-left: 20px; /* Slight indentation on hover */
-        transition: all 0.3s ease-in-out; /* Smooth transition for hover effects */
-        text-decoration: none !important; /* Removes underline from links */
-    }
-    .nav-link {
-        padding: 10px 15px; /* More padding for each link */
-        font-size: 16px; /* Larger font size for better readability */
-        
-    }
-    .sidebar-heading {
-        padding: 15px 15px 10px; /* Adjust padding for the heading */
-        border-bottom: 1px solid #475569; /* Adds a subtle border under the heading for separation */
-        margin-bottom: 10px; /* Spacing after the heading */
-    }
-    .sidebar-bg {
-        background-color: #2C3432; /* A dark, soothing background color */
-        min-height: 100vh; /* Ensures the sidebar extends to the full height of the viewport */
-        position: fixed; /* Position fixed relative to the viewport */
-        width: 200px;
-        top: 0;
-        color: #F0F1EE;
-    }
-    .active {
-        background-color: #dee2e6; /* A distinct background color for active link */
-        color: #ffffff; /* White text color for better contrast */
-        padding-left: 30px; /* Increased padding for emphasis */
-        border-radius: 5px; /* Optional: rounded corners for aesthetic */
-        transition: padding 0.3s ease; /* Smooth transition for padding changes */
-        text-decoration: none !important; /* Removes underline from links */
-    }
-    .fit-image {
-        object-fit: cover;
-    }
-    .content-main {
-        margin-left: 200px;
-    }
-    .navbar {
-        margin-left: 200px;
-        
-    }
-    .fa-exclamation-triangle {
-        color: red;
-    }
-    .info-pad {
-        padding-top: 5px;
-        font-size:x-large;
-    }
-    .DivWithScroll{
-    overflow:scroll;
-    overflow-x:hidden;
-    }
-    .Divheight{
-    height: 300px;
-    }
-    
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  /* Nearly everything on this page is a file path, so monospace is the body
+     face rather than an accent. */
+  font: 400 13px/1.55 var(--mono);
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Header ------------------------------------------------------------------ */
+header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--line);
+}
+header .logo { width: 30px; height: 30px; border-radius: 50%; }
+header h1 {
+  margin: 0;
+  font: 500 15px/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+header nav { margin-left: auto; display: flex; gap: 20px; }
+header nav a {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+header nav a:hover { color: var(--accent); }
+
+main { padding: 24px 28px 64px; max-width: 1500px; }
+
+/* Summary tiles ----------------------------------------------------------- */
+.strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  scroll-margin-top: 16px;
+}
+.tile { background: var(--panel); padding: 16px 18px; }
+.tile .n { font: 500 28px/1.1 var(--mono); letter-spacing: -0.02em; }
+.tile .k {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-top: 5px;
+}
+.tile.danger { background: var(--crit-bg); }
+.tile.danger .n { color: var(--crit); }
+.tile.secret { background: var(--secret-bg); }
+.tile.secret .n { color: var(--secret); }
+
+h2 {
+  font: 500 12px/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 34px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 16px;
+}
+
+/* Extension bars — plain CSS, no charting library ------------------------- */
+.bars { display: grid; gap: 5px; max-width: 640px; }
+.bar {
+  display: grid;
+  grid-template-columns: 92px 1fr 40px;
+  align-items: center;
+  gap: 10px;
+}
+.bar .label {
+  color: var(--muted);
+  text-align: right;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar .track {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  height: 16px;
+}
+.bar .fill {
+  display: block;
+  background: var(--accent);
+  height: 100%;
+  border-radius: 2px;
+  opacity: 0.85;
+}
+.bar .count { font-size: 12px; color: var(--muted); }
+
+/* One panel per share ----------------------------------------------------- */
+.share {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-bottom: 16px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.share > .hdr {
+  padding: 12px 16px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.share .nm {
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 14px;
+}
+.badge {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 1px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--panel);
+}
+.badge.crit {
+  color: var(--crit);
+  border-color: #fecaca;
+  background: var(--crit-bg);
+}
+.badge.secret {
+  color: var(--secret);
+  border-color: #ddd6fe;
+  background: var(--secret-bg);
+}
+
+/* Sub-heading inside a share panel, separating the two tables. */
+.sub {
+  padding: 10px 16px 8px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+table { width: 100%; border-collapse: collapse; }
+
+th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.col-perm { width: 260px; }
+
+td {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: top;
+}
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--panel-2); }
+
+td.path { word-break: break-all; }
+td.perm { white-space: normal; }
+
+/* Severity rides on a left edge rule rather than a badge column, so a long
+   list scans vertically at a glance. */
+tr.crit { border-left: 3px solid var(--crit); }
+tr.warn { border-left: 3px solid var(--warn); }
+tr.low  { border-left: 3px solid var(--low); }
+tr.crit:hover { background: var(--crit-bg); }
+tr.warn:hover { background: var(--warn-bg); }
+tr.low:hover  { background: var(--low-bg); }
+
+/* Each finding for a path gets its own line in the cell, coloured by its own
+   severity — so two Reads and a Full Control stay distinguishable even though
+   the row as a whole is marked critical. */
+.grant {
+  display: block;
+  font-size: 12px;
+  padding: 1px 0;
+}
+.grant + .grant { border-top: 1px solid var(--line-soft); margin-top: 3px; padding-top: 4px; }
+
+/* How many times an identical entry was recorded. Usually means the database
+   holds the results of more than one scan. */
+.dup {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 6px;
+  font-size: 11px;
+}
+.grant.crit { color: var(--crit); font-weight: 500; }
+.grant.warn { color: var(--warn); }
+.grant.low  { color: var(--low); }
+
+/* A secret hit carries three parts: which rule fired, where in the file, and
+   a masked preview. The rule leads because it's what you act on. */
+tr.sec { border-left: 3px solid var(--secret); }
+tr.sec:hover { background: var(--secret-bg); }
+.grant.secret { color: var(--secret); }
+.grant.secret .rule { font-weight: 500; }
+.grant.secret .at { color: var(--muted); margin-left: 6px; }
+.grant.secret .prev {
+  display: block;
+  color: var(--text);
+  background: var(--secret-bg);
+  border-radius: 3px;
+  padding: 1px 5px;
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.none {
+  color: var(--muted);
+  padding: 14px 16px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.empty {
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 16px 18px;
+  margin: 0;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  padding: 16px 28px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+@media (max-width: 700px) {
+  header, main, footer { padding-left: 14px; padding-right: 14px; }
+  .bar { grid-template-columns: 70px 1fr 34px; }
+  .col-perm { width: auto; }
+}
+@media print {
+  header nav { display: none; }
+  .share { break-inside: avoid; }
+}

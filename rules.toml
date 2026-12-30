@@ -1,0 +1,212 @@
+#
+# SMB Inspector detection rules.
+#
+# Edit this file between scans to tune what gets flagged — no code changes.
+# Loaded from alongside smb_inspector.py, or from --rules PATH.
+#
+# If this file is missing or a section is absent, the built-in defaults in
+# smb_inspector.py are used instead, so a broken config never stops a scan.
+#
+
+# ---------------------------------------------------------------------------
+# [interesting] — the human review queue.
+#
+# Matching here does three things: the file goes in the report, its ACL gets
+# read (directories are always read regardless), and a read grant on it is
+# rated MEDIUM rather than LOW.
+#
+# Deliberately NOT included: .doc, .docx, .xls, .xlsx, .pdf. A corporate share
+# is mostly those, so flagging them floods the report, and they can't be
+# content-scanned because they're compressed containers. Anything genuinely
+# interesting among them is still caught by [interesting].hints below, which
+# matches on the filename whatever the extension.
+# ---------------------------------------------------------------------------
+[interesting]
+
+# Executables and scripts — a writable one on a share is a foothold.
+executable_extensions = [
+  ".ps1", ".bat", ".cmd", ".sh", ".vbs", ".js", ".jar", ".py", ".com",
+  ".pif", ".vb", ".scr", ".ws", ".wsh", ".msc", ".reg", ".app", ".ade",
+  ".adp", ".lnk", ".vhd", ".exe", ".dll", ".msi", ".hta",
+]
+
+# Text, config, key material and data stores worth a look.
+sensitive_extensions = [
+  # text and config — also content-scannable
+  ".txt", ".csv", ".log", ".xml", ".json", ".config", ".ini", ".conf",
+  ".cnf", ".toml", ".yml", ".yaml", ".properties", ".env",
+  # key material
+  ".key", ".pem", ".cer", ".pfx", ".p12", ".private", ".pub", ".ssh",
+  ".kdbx", ".ppk", ".ovpn",
+  # data stores and backups — review by hand, never content-scanned
+  ".sql", ".backup", ".bak", ".db", ".mdb", ".sqlite", ".dbf", ".vmdk",
+]
+
+# Whole filenames that are a finding on sight, extension or not.
+names = [
+  "web.config", "app.config", "unattend.xml", "sysprep.inf",
+  "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+  ".npmrc", ".git-credentials", "groups.xml", "ntds.dit", "shadow",
+]
+
+# Substrings in a filename that promote it whatever its extension. This is
+# what still catches passwords.docx after the document formats were removed.
+hints = ["passw", "credential", "secret", "apikey", "api_key", "token"]
+
+
+# ---------------------------------------------------------------------------
+# [readable] — which files content scanning is allowed to open.
+#
+# Separate from [interesting] on purpose. That list is a review queue and
+# includes .bak and .vmdk, which are routinely gigabytes; opening those over
+# SMB is exactly what must not happen. This list is small text files only.
+# ---------------------------------------------------------------------------
+[readable]
+
+extensions = [
+  # config / text
+  ".config", ".xml", ".ini", ".conf", ".cnf", ".toml", ".yml", ".yaml",
+  ".json", ".properties", ".env", ".txt", ".inf", ".pem", ".key", ".ppk",
+  # scripts
+  ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".vbs", ".js",
+  # source — hardcoded credentials are common, but these are NOT in
+  # [interesting]: a share of source would bury every real finding.
+  ".cs", ".java", ".py", ".php", ".rb",
+]
+
+# Readable files that have no extension.
+names = [".npmrc", ".git-credentials"]
+
+# Largest file to open, in bytes. 2 MB. Credentials live in small files; the
+# big ones are the review-queue formats above and aren't text anyway.
+max_bytes = 2097152
+
+
+# ---------------------------------------------------------------------------
+# [exclude] — directory names never descended into, matched case-insensitively
+# anywhere in the tree. Dependency and build trees: thousands of files, never
+# the interesting find, and a large part of why a scan never finishes.
+# ---------------------------------------------------------------------------
+[exclude]
+
+directories = [
+  "node_modules", "vendor", "packages", "obj", "bin", ".git", "winsxs",
+  "$recycle.bin", "system volume information",
+]
+
+
+# ---------------------------------------------------------------------------
+# [trustees] — principals that should not normally hold rights on share data.
+# An allow-ACE granting any of these is reported.
+# ---------------------------------------------------------------------------
+[trustees]
+
+sids = [
+  ["S-1-1-0",      "Everyone"],
+  ["S-1-0-0",      "NULL"],
+  ["S-1-5-7",      "Anonymous"],
+  ["S-1-5-11",     "Authenticated Users"],
+  ["S-1-5-32-545", "BUILTIN\\Users"],
+  ["S-1-5-32-546", "BUILTIN\\Guests"],
+]
+
+# Domain-relative RIDs. The domain part varies per environment, so these match
+# on the SID's suffix, and only for S-1-5-21-* so unrelated authorities that
+# happen to end in the same digits aren't caught.
+domain_rids = [
+  ["-513", "Domain Users"],
+  ["-514", "Domain Guests"],
+  ["-515", "Domain Computers"],
+]
+
+
+# ---------------------------------------------------------------------------
+# [[secret_rules]] — credential patterns for --content-scan.
+#
+# pattern is a Python regex applied to raw bytes, so write it as a literal
+# string ('single quotes') to avoid TOML escape processing. group is the
+# capture group holding the secret; 0 means the whole match.
+#
+# Set indicator = true for a match that is itself harmless to record verbatim
+# (a PEM header line); its text is stored as-is and no value is ever captured.
+#
+# A rule that fails to compile is reported and skipped, not fatal — so adding
+# a client-specific pattern mid-engagement can't break the scan.
+# ---------------------------------------------------------------------------
+
+[[secret_rules]]
+name = "GPP cpassword"
+pattern = 'cpassword\s*=\s*"([^"]+)"'
+group = 1
+
+[[secret_rules]]
+name = "web.config connectionString"
+pattern = 'connectionString\s*=\s*"([^"]+)"'
+group = 1
+
+[[secret_rules]]
+name = "web.config machineKey"
+pattern = '(?:validationKey|decryptionKey)\s*=\s*"([0-9A-Fa-f]{16,})"'
+group = 1
+
+[[secret_rules]]
+name = "unattend.xml password"
+pattern = '<Password>(?:(?!</Password>)[\s\S]){0,4000}?<Value>([^<]+)</Value>'
+group = 1
+
+[[secret_rules]]
+name = "PowerShell -AsPlainText"
+pattern = '''(["'])([^"']{1,120})\1\s*-AsPlainText'''
+group = 2
+
+[[secret_rules]]
+name = "PEM private key"
+pattern = '-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----'
+group = 0
+indicator = true
+ignore_case = false
+
+[[secret_rules]]
+name = "AWS access key id"
+pattern = '(?:AKIA|ASIA)[0-9A-Z]{16}'
+group = 0
+# The AKIA/ASIA prefix is upper-case by definition; matching case-insensitively
+# would trip on ordinary words.
+ignore_case = false
+
+[[secret_rules]]
+name = "AWS secret access key"
+pattern = '''aws_secret_access_key\s*=\s*["']?([A-Za-z0-9/+]{40})'''
+group = 1
+
+[[secret_rules]]
+name = "Azure storage AccountKey"
+pattern = 'AccountKey\s*=\s*([A-Za-z0-9+/=]{40,})'
+group = 1
+
+[[secret_rules]]
+name = "JDBC URL"
+pattern = '''jdbc:[a-z0-9]+://[^\s"'<>]+'''
+group = 0
+
+[[secret_rules]]
+name = ".npmrc auth token"
+pattern = '''_authToken\s*=\s*([^\s"']+)'''
+group = 1
+
+[[secret_rules]]
+name = ".npmrc password"
+pattern = '''_password\s*=\s*([^\s"']+)'''
+group = 1
+
+
+# ---------------------------------------------------------------------------
+# [[keyword_rules]] — the generic credential grep, only used with
+# --grep-keywords. Much noisier: it trips on ordinary config keys and variable
+# names. Kept separate so the targeted rules above stay clean.
+# ---------------------------------------------------------------------------
+
+[[keyword_rules]]
+name = "credential keyword"
+pattern = '''(?<![A-Za-z])(?:passwords?|passwd|pass|pwd|pw|secrets?|api[_-]?key|apikey|tokens?|key|login|credentials?|creds?)\s*[:=]+\s*["']?(?!(?:true|false|null|none|nil|yes|no|changeme|example|x{3,})\b)([^\s"'<>;,]{4,})'''
+group = 1
