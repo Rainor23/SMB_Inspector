@@ -57,7 +57,7 @@ else does.
 ## Screenshots
 
 Results are grouped by share, with one row per path:
-
+### Dashboard Example
 ![SMB Inspector dashboard](docs/dashboard-example.png)
 
 Each finding is ranked — red for rights that let a principal rewrite the ACL or
@@ -69,6 +69,7 @@ severe one.
 See the [full dashboard](docs/dashboard-example-full.png) for a complete scan,
 or the console output as a scan runs:
 
+### Console Example
 ![Scan output](docs/console-example.png)
 
 ## Installation
