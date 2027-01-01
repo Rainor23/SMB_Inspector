@@ -171,8 +171,9 @@
           {% elif r == 'warn' and w.rank != 'crit' %}{% set w.rank = 'warn' %}
           {% endif %}
         {% endfor %}
+        {% set isdir = finds|selectattr('is_dir')|list|length > 0 %}
         <tr class="{{ w.rank }}">
-          <td class="path">{{ path }}</td>
+          <td class="path">{% if isdir %}<span class="kind">dir</span>{% endif %}{{ path }}{% if isdir %}\{% endif %}</td>
           <td class="perm">
             {#- Collapse identical grants. A DACL can hold several ACEs for one
                 trustee that differ only in inheritance flags, and re-scanning
@@ -200,8 +201,9 @@
       <tbody>
         {#- Deduped too: re-scanning into the same database would otherwise
             list a path once per scan. -#}
-        {% for path in intr|map(attribute='path')|unique|sort %}
-        <tr><td class="path">{{ path }}</td></tr>
+        {% for path, same in intr|groupby('path') %}
+        {% set isdir = same|selectattr('is_dir')|list|length > 0 %}
+        <tr><td class="path">{% if isdir %}<span class="kind">dir</span>{% endif %}{{ path }}{% if isdir %}\{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

@@ -69,7 +69,7 @@ severe one.
 See the [full dashboard](docs/dashboard-example-full.png) for a complete scan,
 or the console output as a scan runs:
 
-![Scan output](https://github.com/Rainor23/SMB_Inspector/assets/45594693/113a89c6-6077-4e80-86fc-efa248f4f07b)
+![Scan output](docs/console-example.png)
 
 ## Installation
 
@@ -143,7 +143,6 @@ python3 -m Site.run
 | Flag | Description |
 |---|---|
 | `--content-scan` | Open small text-like files and match them against credential patterns |
-| `--capture-secrets` | Store the full matched value rather than a masked preview |
 | `--grep-keywords` | Also grep for generic credential keywords. Noisy — trips on ordinary config keys |
 | `--max-read-size N` | Largest file to open, in bytes (default 2 MB) |
 

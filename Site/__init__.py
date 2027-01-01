@@ -33,6 +33,7 @@ class File(db.Model):
     __tablename__ = 'files'
     id = db.Column(db.Integer, primary_key=True)
     path = db.Column(db.String(1024), nullable=False)
+    is_dir = db.Column(db.Boolean, nullable=False, default=False)
     smb_share_name = db.Column(db.String, db.ForeignKey('smb_shares.name'), nullable=False)
 
     permissions = db.relationship('Permission', backref='file', lazy=True)
@@ -42,6 +43,7 @@ class FileDanger(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     path = db.Column(db.String(1024), nullable=False)
     dangerous_permission = db.Column(db.String(1024), nullable=False)
+    is_dir = db.Column(db.Boolean, nullable=False, default=False)
     smb_share_name = db.Column(db.String, db.ForeignKey('smb_shares.name'), nullable=False)
 
     #permissions = db.relationship('Permission', backref='file', lazy=True)
@@ -77,16 +79,17 @@ def add_share(sharename):
         db.session.commit()
 
 
-def add_file(filepath, sharename):
+def add_file(filepath, sharename, is_dir=False):
     with app.app_context():
         share = SMBShare.query.filter_by(name=sharename).first()
-        db.session.add(File(path=filepath, smb_share=share))
+        db.session.add(File(path=filepath, is_dir=is_dir, smb_share=share))
         db.session.commit()
 
-def add_dangerous(filepath, permission, sharename):
+def add_dangerous(filepath, permission, sharename, is_dir=False):
     with app.app_context():
         share = SMBShare.query.filter_by(name=sharename).first()
-        db.session.add(FileDanger(path=filepath, dangerous_permission=permission, smb_share=share))
+        db.session.add(FileDanger(path=filepath, dangerous_permission=permission,
+                                  is_dir=is_dir, smb_share=share))
         db.session.commit()
 
 

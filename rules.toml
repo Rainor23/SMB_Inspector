@@ -75,11 +75,29 @@ extensions = [
 ]
 
 # Readable files that have no extension.
-names = [".npmrc", ".git-credentials"]
+names = [".npmrc", ".git-credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
 
 # Largest file to open, in bytes. 2 MB. Credentials live in small files; the
 # big ones are the review-queue formats above and aren't text anyway.
 max_bytes = 2097152
+
+
+# ---------------------------------------------------------------------------
+# [shares] — names tried one by one when the server refuses to enumerate.
+#
+# A null session is often allowed to connect but not to list shares
+# (RestrictAnonymous): listShares() returns an empty list rather than an error.
+# Connecting to a share whose name you already know still works, so these are
+# tried before giving up on the host. Add client-specific names here.
+# ---------------------------------------------------------------------------
+[shares]
+
+common = [
+  "SYSVOL", "NETLOGON", "Replication",
+  "Users", "Home", "Profiles", "Public", "Share", "Shares",
+  "Data", "Backup", "Backups", "Transfer", "Software", "Apps",
+  "IT", "Finance", "HR", "Common", "Scans", "Media", "Temp",
+]
 
 
 # ---------------------------------------------------------------------------

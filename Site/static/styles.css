@@ -261,6 +261,23 @@ tr.sec:hover { background: var(--secret-bg); }
   word-break: break-all;
 }
 
+/* Directories are marked, files aren't. A weak permission on a folder governs
+   everything inside it, so the folder case is the one worth catching the eye;
+   tagging both would just add noise. */
+.kind {
+  display: inline-block;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+
 .none {
   color: var(--muted);
   padding: 14px 16px;

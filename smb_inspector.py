@@ -1,22 +1,16 @@
 #!/bin/python3
 """
-SMB Inspector — patched.
+SMB Inspector — scan Windows/SMB network shares.
 
-Drop-in replacement for smb_inspector.py. Same Site/DB calls and colours; the
-six correctness bugs below are each marked FIX.
+Reports three things:
+  - weak permissions: allow-ACEs granting rights to untrusted principals such
+    as Everyone, Anonymous, Authenticated Users or Domain Users
+  - credentials inside file contents, with --content-scan. Always redacted:
+    the rule that matched, the byte offset and a masked preview, so no usable
+    credential reaches the console or the database
+  - interesting files, flagged by extension and filename for manual review
 
-Step 1 of the rework (performance + dependencies) is marked STEP1:
-  - ACLs are read only for directories and name-matched files by default;
-    --check-all-files restores the old "every file" behaviour.
-  - Well-known dependency/build directories are not descended into.
-  - netaddr is gone; the stdlib ipaddress module does the same job.
-
-Step 3 (content scanning for credentials) is marked STEP3:
-  - --content-scan opens small, text-like files and regex-matches them for
-    credential patterns. Off by default. Gated on a readable-extension set and
-    a size cap read from listPath metadata, so the gate costs no round trips.
-  - Findings are redacted by default (rule name, offset, masked preview). Full
-    secret values are stored only with --capture-secrets.
+Detection rules load from rules.toml; see --rules.
 
 Only scan networks you are authorised to scan.
 """
@@ -38,25 +32,13 @@ import re
 import socket
 from dataclasses import dataclass
 
-# STEP2 — rules load from a TOML file. tomllib is stdlib from Python 3.11; on
+# tomllib is stdlib from Python 3.11; on
 # anything older the built-in rules are used and --rules reports why.
 try:
     import tomllib
 except ImportError:                                         # pragma: no cover
     tomllib = None
 
-# ==========================================================================
-# STEP1 — netaddr is gone.
-#
-# The old code used netaddr for two things: validating IPs read from a target
-# file, and expanding a CIDR range. The stdlib ipaddress module does both:
-#   - ipaddress.ip_address(x) raises ValueError on anything that isn't an IP,
-#     which replaces valid_ipv4 / valid_ipv6 (see _is_ip below).
-#   - ipaddress.ip_network(cidr).hosts() yields the usable host addresses and,
-#     unlike a raw iteration, already leaves out the network and broadcast
-#     addresses, which is exactly what a sweep wants.
-# One fewer third-party package, and nothing new to install.
-# ==========================================================================
 
 # The DB layer is optional so a broken or absent Site/ package doesn't stop a
 # scan. (Site/__init__.py calls input() at import time, which is why importing
@@ -68,7 +50,7 @@ except Exception as exc:
     print(f"[!] Database disabled ({exc}); results will print only.")
     DB_AVAILABLE = False
 
-# STEP3 — secrets go to their own table. Imported separately so an older
+# Secrets go to their own table. Imported separately so an older
 # Site/__init__.py without add_secret() disables only the secrets table rather
 # than silently disabling every database write.
 try:
@@ -214,7 +196,19 @@ INTERESTING_NAMES = {
 NAME_HINTS = ('passw', 'credential', 'secret', 'apikey', 'api_key', 'token')
 
 SKIP_SHARES = ('ADMIN$', 'C$', 'IPC$', 'PRINT$', 'FAX$')
-MAX_DEPTH = 12          # STEP1: also stops junction loops; a guess — tune later.
+
+# Tried one by one when the server refuses to enumerate. A null session is
+# often allowed to connect but not to list shares (RestrictAnonymous), which
+# returns an empty list rather than an error — but connecting to a share whose
+# name you already know still works. Override with [shares].common in the
+# rules file.
+COMMON_SHARES = (
+    'SYSVOL', 'NETLOGON', 'Replication',
+    'Users', 'Home', 'Profiles', 'Public', 'Share', 'Shares',
+    'Data', 'Backup', 'Backups', 'Transfer', 'Software', 'Apps',
+    'IT', 'Finance', 'HR', 'Common', 'Scans', 'Media', 'Temp',
+)
+MAX_DEPTH = 12          # also stops junction loops; a guess — tune later.
 
 EXCLUDED_DIRS = frozenset({
     'node_modules', 'vendor', 'packages', 'obj', 'bin', '.git', 'winsxs',
@@ -318,7 +312,7 @@ def load_rules(path):
     global DANGEROUS_EXTENSIONS, SENSITIVE_EXTENSIONS, ALL_EXTENSIONS
     global INTERESTING_NAMES, NAME_HINTS
     global READABLE_EXTS, READABLE_NAMES, MAX_READ_BYTES
-    global EXCLUDED_DIRS, SIDS_DICT, DOMAIN_RIDS
+    global EXCLUDED_DIRS, SIDS_DICT, DOMAIN_RIDS, COMMON_SHARES
     global SECRET_RULES, KEYWORD_RULES
 
     if tomllib is None:
@@ -355,6 +349,10 @@ def load_rules(path):
     if "max_bytes" in sec:
         MAX_READ_BYTES = int(sec["max_bytes"])
 
+    sec = cfg.get("shares", {})
+    if "common" in sec:
+        COMMON_SHARES = tuple(str(n) for n in sec["common"])
+
     sec = cfg.get("exclude", {})
     if "directories" in sec:
         EXCLUDED_DIRS = _lower_set(sec["directories"])
@@ -374,13 +372,28 @@ def load_rules(path):
     return True
 
 
+def _ext(base):
+    """
+    Extension of a base name, handling dotfiles.
+
+    os.path.splitext(".env") returns ("", ".env")? No — it returns (".env", "")
+    and treats a leading-dot name as extensionless, so a rule for ".env" never
+    matches. Here a name that is nothing but a dotted suffix (".env", ".npmrc")
+    is treated as being that extension.
+    """
+    root, ext = os.path.splitext(base)
+    if not ext and base.startswith("."):
+        return base
+    return ext
+
+
 def is_interesting(full_path):
     base = os.path.basename(full_path.replace("\\", "/")).lower()
     if base in INTERESTING_NAMES:
         return True
     if any(hint in base for hint in NAME_HINTS):
         return True
-    return os.path.splitext(base)[1] in ALL_EXTENSIONS
+    return _ext(base) in ALL_EXTENSIONS
 
 
 def sid_name(sid):
@@ -399,13 +412,12 @@ def sid_name(sid):
 class ScanOptions:
     check_all_files: bool = False
     content_scan: bool = False
-    capture_secrets: bool = False
     grep_keywords: bool = False
     max_read_bytes: int = MAX_READ_BYTES
 
 
 # ==========================================================================
-# STEP3 — reading and scanning file content.
+# Reading and scanning file content.
 # ==========================================================================
 
 def is_readable(filename):
@@ -413,7 +425,7 @@ def is_readable(filename):
     base = filename.lower()
     if base in READABLE_NAMES:
         return True
-    return os.path.splitext(base)[1] in READABLE_EXTS
+    return _ext(base) in READABLE_EXTS
 
 
 def mask_secret(text):
@@ -425,31 +437,27 @@ def mask_secret(text):
     return f"{s[:4]}\u2026{s[-4:]} (len {n})"
 
 
-def _record_secret(state, opts, share, rule, label, offset, secret_bytes, label_only):
-    """Add one credential hit to the scan state, redacted unless capture is on."""
+def _record_secret(state, share, rule, label, offset, secret_bytes, label_only):
+    """
+    Add one credential hit to the scan state.
+
+    Values are always redacted. An indicator rule (label_only) matches
+    something safe to record verbatim, such as a PEM header line; everything
+    else becomes a masked preview, so neither the console output nor the
+    results database ever holds a usable credential.
+    """
     text = secret_bytes.decode("utf-8", "replace")
-    if label_only:
-        preview = text.strip()
-        stored_value = None                 # indicator only — nothing to capture
-    else:
-        preview = mask_secret(text)
-        stored_value = text if opts.capture_secrets else None
+    preview = text.strip() if label_only else mask_secret(text)
 
     state.secrets.append({
-        "rule": rule, "path": label, "offset": offset,
-        "preview": preview, "value": stored_value,
+        "rule": rule, "path": label, "offset": offset, "preview": preview,
     })
-    # Never print the full value, even under --capture-secrets: console output
-    # ends up in scrollback and logs.
     print(f"  {RED}[SECRET] {rule} {label}@{offset} \u2014 {preview}{END}")
 
-    # Only the masked preview is persisted. --capture-secrets affects this
-    # process's state, not the results database, so the database never becomes
-    # a plaintext credential store.
     if SECRETS_DB:
         try:
             add_secret(label, rule, offset, preview, share)
-        except Exception as exc:                            
+        except Exception as exc:                            # noqa: BLE001
             print(f"  [!] DB write failed: {exc}")
 
 
@@ -486,7 +494,7 @@ def scan_file_content(connection, share, rel_path, size, label, opts, state):
                 if key in seen:
                     continue
                 seen.add(key)
-                _record_secret(state, opts, share, rule, label, abs_off, secret, label_only)
+                _record_secret(state, share, rule, label, abs_off, secret, label_only)
 
         offset += len(chunk)
         carry = window[-OVERLAP:] if len(window) > OVERLAP else window
@@ -500,7 +508,7 @@ class ScanState:
         self.shares = []
         self.interesting = []
         self.findings = []
-        self.secrets = []        # STEP3: redacted credential hits
+        self.secrets = []        # redacted credential hits
 
 
 def check_permissions(connection, share, rel_path, is_dir, state, label, interesting):
@@ -535,12 +543,13 @@ def check_permissions(connection, share, rel_path, is_dir, state, label, interes
         seen.add(key)
 
         colour = SEV_COLOUR.get(severity, YELLOW)
-        print(f"  {colour}[{severity}] {label} — {rights} to {who}{END}")
+        what = "dir " if is_dir else "file"
+        print(f"  {colour}[{severity}] {what} {label} — {rights} to {who}{END}")
 
         state.findings.append((label, who, rights, severity))
         if DB_AVAILABLE:
             try:
-                add_dangerous(label, f"{rights} ({who})", share)
+                add_dangerous(label, f"{rights} ({who})", share, is_dir)
             except Exception as exc:                        
                 print(f"  [!] DB write failed: {exc}")
 
@@ -552,7 +561,10 @@ def walk_share(connection, share, state):
 
     while queue:
         rel_dir, depth = queue.pop(0)
-        display = rel_dir or "/"
+        # Paths are built with "/" because that is what pysmb's listPath and
+        # retrieveFileFromOffset expect; they are shown with "\\" because that
+        # is what the operator will type into Explorer.
+        display = "\\" + rel_dir.replace("/", "\\") if rel_dir else "\\"
         print(f"\n{YELLOW}Listing {share}{display}{END}")
         print("--------------------------------")
 
@@ -569,24 +581,29 @@ def walk_share(connection, share, state):
                 continue
 
             rel_path = f"{rel_dir}/{entry.filename}" if rel_dir else entry.filename
-            label = f"\\\\{state.host}\\{share}\\{rel_path}"
+            label = f"\\\\{state.host}\\{share}\\" + rel_path.replace("/", "\\")
 
             # excluded directory is listed, ACL-checked, scanned or recursed.
             if entry.isDirectory and entry.filename.lower() in EXCLUDED_DIRS:
-                print(f"  {'DIR '} {rel_path}  (skipped — excluded directory)")
+                print(f"  {BLUE}[DIR ]{END} {rel_path}  (skipped — excluded directory)")
                 continue
+
+            # Bracketed and colour-coded: a weak permission on a directory
+            # governs everything inside it, so it reads very differently from
+            # the same grant on a single file.
+            kind = f"{BLUE}[DIR ]{END}" if entry.isDirectory else "[FILE]"
 
             interesting = is_interesting(rel_path)
             if interesting:
-                print(f"  {GREEN}{'DIR ' if entry.isDirectory else 'FILE'} {rel_path}{END}")
+                print(f"  {kind} {GREEN}{rel_path}{END}")
                 state.interesting.append(label)
                 if DB_AVAILABLE:
                     try:
-                        add_file(label, share)
+                        add_file(label, share, entry.isDirectory)
                     except Exception as exc:                
                         print(f"  [!] DB write failed: {exc}")
             else:
-                print(f"  {'DIR ' if entry.isDirectory else 'FILE'} {rel_path}")
+                print(f"  {kind} {rel_path}")
 
             if entry.isDirectory or interesting or opts.check_all_files:
                 check_permissions(connection, share, rel_path, entry.isDirectory, state, label, interesting)
@@ -603,6 +620,32 @@ def walk_share(connection, share, state):
                     queue.append((rel_path, depth + 1))
 
 
+def probe_shares(connection, state):
+    """
+    Try COMMON_SHARES by name when enumeration returned nothing.
+
+    A share that cannot be listed can still be connected to, so this is the
+    difference between reporting a host as empty and actually finding its
+    data. Only readable shares show up: an unreadable one raises just as a
+    non-existent one does.
+    """
+    found = []
+    for name in COMMON_SHARES:
+        try:
+            connection.listPath(name, "/")
+        except Exception:                                   # noqa: BLE001
+            continue
+        print(f"{GREEN}Found share Name: {name}{END}  (by name, not enumeration)")
+        state.shares.append(name)
+        found.append(name)
+        if DB_AVAILABLE:
+            try:
+                add_share(name)
+            except Exception as exc:                        # noqa: BLE001
+                print(f"  [!] DB write failed: {exc}")
+    return found
+
+
 def list_shares(connection, state):
     """Return the names of the shares worth walking."""
     try:
@@ -610,6 +653,19 @@ def list_shares(connection, state):
     except Exception as exc:                                
         print(f"{RED}Failed to list shares: {exc}{END}")
         return []
+
+    # A null session is often allowed to connect but not to enumerate
+    # (RestrictAnonymous), which returns an empty list rather than an error.
+    # Without this it looks identical to a host with no shares at all.
+    if not shares:
+        print(f"{YELLOW}No shares returned — the server may allow anonymous "
+              f"login but restrict enumeration.{END}")
+        print(f"{YELLOW}    Trying {len(COMMON_SHARES)} common names...{END}")
+        found = probe_shares(connection, state)
+        if not found:
+            print(f"{YELLOW}    None reachable. If you know a share name, "
+                  f"use -s NAME.{END}")
+        return found
 
     print("\nFound Shares:")
     print("==========================================\n")
@@ -655,10 +711,31 @@ def scan_host(host, username, password, opts, only_share=None):
     print(f"{YELLOW}Scanning {host}{END}")
 
     try:
-        connection = SMBConnection(username, password, 'Client', host, is_direct_tcp=True)
-        connection.connect(host, 445)
-    except Exception as exc:                                
+        # Empty strings, not None: pysmb calls username.encode() while building
+        # the NTLM message, so None raises AttributeError before a packet is
+        # ever sent. Two empty strings are what an anonymous null session
+        # actually looks like on the wire.
+        connection = SMBConnection(username or "", password or "",
+                                   'Client', host, is_direct_tcp=True)
+        authenticated = connection.connect(host, 445)
+    except Exception as exc:
         print(f"{RED}Failed to connect to {host}: {exc}{END}")
+        return state
+
+    # connect() reports a rejected login by returning False rather than raising.
+    # Without this check the scan carries on against an unauthenticated session
+    # and fails later with "SMB connection not authenticated" from listShares(),
+    # which points at the wrong place entirely.
+    if not authenticated:
+        who = f"user {username!r}" if username else "anonymous (null session)"
+        print(f"{RED}{host}: authentication rejected as {who}.{END}")
+        if not username:
+            print(f"{YELLOW}    Most hosts refuse null sessions. Try -u guest -p '' "
+                  f"or real credentials with -u and --hidden.{END}")
+        try:
+            connection.close()
+        except Exception:
+            pass
         return state
 
     try:
@@ -785,11 +862,6 @@ def main():
                              'credential patterns. Off by default: opening many files '
                              'changes the detection profile and can look like exfil '
                              'tooling to DLP/EDR.')
-    parser.add_argument('--capture-secrets', dest='capture_secrets', default=False,
-                        action=argparse.BooleanOptionalAction,
-                        help='Store the full matched secret, not just a masked preview. '
-                             'Off by default so results never become a plaintext '
-                             'credential store.')
     parser.add_argument('--grep-keywords', dest='grep_keywords', default=False,
                         action=argparse.BooleanOptionalAction,
                         help='Also grep for generic credential keywords (pass, pwd, pw, '
@@ -813,7 +885,6 @@ def main():
     opts = ScanOptions(
         check_all_files=args.check_all_files,
         content_scan=args.content_scan,
-        capture_secrets=args.capture_secrets,
         grep_keywords=args.grep_keywords,
         max_read_bytes=(args.max_read_size if args.max_read_size is not None
                         else MAX_READ_BYTES),
@@ -831,16 +902,11 @@ def main():
     if args.content_scan:
         print(f"{YELLOW}[*] Content scanning enabled — this opens many files and can "
               f"look like exfil tooling to DLP/EDR. Use only where you're authorised.{END}")
-    if args.capture_secrets and not args.content_scan:
-        print(f"{YELLOW}[*] --capture-secrets has no effect without --content-scan.{END}")
     if args.grep_keywords and not args.content_scan:
         print(f"{YELLOW}[*] --grep-keywords has no effect without --content-scan.{END}")
     elif args.grep_keywords:
         print(f"{YELLOW}[*] --grep-keywords: generic keyword grep is heuristic and will "
               f"raise false positives on config keys and variable names.{END}")
-    if args.capture_secrets:
-        print(f"{YELLOW}[*] --capture-secrets: full secret values will be stored "
-              f"unredacted. Protect the results accordingly.{END}")
 
     if args.ip:
         targets = [args.ip]
